@@ -8,9 +8,11 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.util.Log
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
 enum class AppType(val value: Int) {
     ALL(0),
@@ -43,12 +45,19 @@ class GetApps internal constructor(ctx: Context) {
 
     private var activity: Activity?
     private var context: Context = ctx
-    private lateinit var apps: MutableList<Map<String, Any?>>
+    private var apps: MutableList<Map<String, Any?>> = ArrayList()
     var isInitialized: Boolean = false
 
     init {
         activity = null
     }
+
+    companion object {
+        const val DEFAULT_ICON_SIZE = 96
+        private const val MIN_ICON_SIZE = 16
+        private const val MAX_ICON_SIZE = 512
+    }
+
     fun initCore(){
         synchronized(this){
             if (isInitialized){
@@ -67,15 +76,24 @@ class GetApps internal constructor(ctx: Context) {
         }
     }
 
+    /// Clear the cached app metadata list held by the plugin.
+    fun clearCache() {
+        synchronized(this) {
+            apps = ArrayList()
+            isInitialized = false
+        }
+    }
+
     fun getAppInfo(packageName: String, shouldInitialize: Boolean): Map<String, Any?>{
         if (initCheck(shouldInitialize)){
-            val appInfo = getAppsList(AppType.ALL, LaunchType.ALL).firstOrNull {
+            val appMeta = apps.firstOrNull {
                 it["packageName"] == packageName
             }
-            if (appInfo == null){
+            if (appMeta == null){
                 throw Exception("Package Name $packageName not found!")
             }
-            return appInfo
+            // The cache only stores metadata; the icon is loaded on demand.
+            return withIcon(appMeta)
         }
         try{
             return getAppInfoMap(
@@ -87,7 +105,16 @@ class GetApps internal constructor(ctx: Context) {
         }
     }
 
+    /// Return all apps with icons included.
     fun getAppsList(
+        appType: AppType = AppType.ALL,
+        launchType: LaunchType = LaunchType.ALL
+    ): List<Map<String, Any?>> {
+        return getAppsWithoutIconList(appType, launchType).map { withIcon(it) }
+    }
+
+    /// Return app metadata only, without loading or passing icon bytes.
+    fun getAppsWithoutIconList(
         appType: AppType = AppType.ALL,
         launchType: LaunchType = LaunchType.ALL
     ): List<Map<String, Any?>> {
@@ -108,6 +135,16 @@ class GetApps internal constructor(ctx: Context) {
 
             matchesLaunchType && matchesAppType
         }
+    }
+
+    /// Load a single app icon on demand and downsample it.
+    fun getAppIcon(packageName: String, maxSize: Int = DEFAULT_ICON_SIZE): ByteArray {
+        val applicationInfo = try {
+            context.packageManager.getApplicationInfo(packageName, 0)
+        } catch (_: PackageManager.NameNotFoundException) {
+            throw Exception("Package Name $packageName not found!")
+        }
+        return loadIconBytes(context.packageManager, applicationInfo, maxSize)
     }
 
 
@@ -175,50 +212,113 @@ class GetApps internal constructor(ctx: Context) {
             Log.e("GetApps", "Error getting app info: $packageName", e)
             return
         }
-        val appDataMap = getAppInfoMap(packageManager, appInfo)
+        val appDataMap = getAppMetaMap(packageManager, appInfo)
         apps.add(appDataMap)
     }
 
+    /// Build an app map with metadata plus full-size icon bytes.
+    private fun withIcon(appMeta: Map<String, Any?>): Map<String, Any?> {
+        val appInfoMap = HashMap<String, Any?>(appMeta)
+        val packageName = appMeta["packageName"] as? String
+        if (packageName == null) {
+            appInfoMap["icon"] = ByteArray(0)
+            return appInfoMap
+        }
+        val applicationInfo = try {
+            context.packageManager.getApplicationInfo(packageName, 0)
+        } catch (e: Exception) {
+            Log.e("GetApps", "Error getting app info: $packageName", e)
+            appInfoMap["icon"] = ByteArray(0)
+            return appInfoMap
+        }
+        appInfoMap["icon"] = loadIconBytes(context.packageManager, applicationInfo, null)
+        return appInfoMap
+    }
 
     private fun getAppInfoMap(packageManager: PackageManager, applicationInfo: ApplicationInfo): Map<String, Any?> {
-        val drawable = applicationInfo.loadIcon(packageManager)
+        val appInfoMap = HashMap<String, Any?>(getAppMetaMap(packageManager, applicationInfo))
+        appInfoMap["icon"] = loadIconBytes(packageManager, applicationInfo, null)
+        return appInfoMap
+    }
+
+    private fun getAppMetaMap(packageManager: PackageManager, applicationInfo: ApplicationInfo): Map<String, Any?> {
         val description = applicationInfo.loadDescription(packageManager)
         val packageInfo = packageManager.getPackageInfo(applicationInfo.packageName, 0)
         val isLaunchable = packageManager.getLaunchIntentForPackage(applicationInfo.packageName) != null
         val isSystemApp = (applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0) ||
                 (applicationInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0)
-        val iconBytes: ByteArray = when (drawable) {
-            is BitmapDrawable -> {
-                ByteArrayOutputStream().apply {
-                    drawable.bitmap.compress(Bitmap.CompressFormat.PNG, 100, this)
-                }.toByteArray()
-            }
-            else -> {
-                val bitmap = Bitmap.createBitmap(
-                    drawable.intrinsicWidth.takeIf { it > 0 } ?: 1,
-                    drawable.intrinsicHeight.takeIf { it > 0 } ?: 1,
-                    Bitmap.Config.ARGB_8888
-                ).apply {
-                    val canvas = Canvas(this)
-                    drawable.setBounds(0, 0, canvas.width, canvas.height)
-                    drawable.draw(canvas)
-                }
-
-                ByteArrayOutputStream().apply {
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, this)
-                }.toByteArray()
-            }
-        }
-
         return mapOf(
             "appName" to applicationInfo.loadLabel(packageManager).toString(),
             "packageName" to applicationInfo.packageName,
-            "icon" to iconBytes,
             "description" to description,
             "versionName" to packageInfo.versionName,
             "versionCode" to packageInfo.versionCode,
             "isLaunchable" to isLaunchable,
             "isSystemApp" to isSystemApp
         )
+    }
+
+    /// Keep full-size icon behavior when maxSize is null; otherwise scale the icon within maxSize.
+    private fun loadIconBytes(
+        packageManager: PackageManager,
+        applicationInfo: ApplicationInfo,
+        maxSize: Int?
+    ): ByteArray {
+        val drawable = applicationInfo.loadIcon(packageManager)
+        if (maxSize == null) {
+            return compressDrawable(drawable)
+        }
+        return compressDownsampledDrawable(drawable, maxSize.coerceIn(MIN_ICON_SIZE, MAX_ICON_SIZE))
+    }
+
+    private fun compressDrawable(drawable: Drawable): ByteArray {
+        return when (drawable) {
+            is BitmapDrawable -> compressBitmap(drawable.bitmap)
+            else -> {
+                val bitmap = Bitmap.createBitmap(
+                    drawable.intrinsicWidth.takeIf { it > 0 } ?: 1,
+                    drawable.intrinsicHeight.takeIf { it > 0 } ?: 1,
+                    Bitmap.Config.ARGB_8888
+                )
+                try {
+                    val canvas = Canvas(bitmap)
+                    drawable.setBounds(0, 0, canvas.width, canvas.height)
+                    drawable.draw(canvas)
+                    compressBitmap(bitmap)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }
+    }
+
+    private fun compressDownsampledDrawable(drawable: Drawable, maxSize: Int): ByteArray {
+        val sourceWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: maxSize
+        val sourceHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: maxSize
+        val scale = minOf(maxSize.toFloat() / sourceWidth, maxSize.toFloat() / sourceHeight)
+        val targetWidth = if (scale < 1f) (sourceWidth * scale).roundToInt().coerceAtLeast(1) else sourceWidth
+        val targetHeight = if (scale < 1f) (sourceHeight * scale).roundToInt().coerceAtLeast(1) else sourceHeight
+        if (drawable is BitmapDrawable) {
+            drawable.setFilterBitmap(true)
+        }
+        val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, targetWidth, targetHeight)
+            drawable.draw(canvas)
+            return compressBitmap(bitmap)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun compressBitmap(bitmap: Bitmap): ByteArray {
+        val stream = ByteArrayOutputStream()
+        try {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            return stream.toByteArray()
+        } finally {
+            stream.close()
+        }
     }
 }

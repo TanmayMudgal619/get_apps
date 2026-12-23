@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'get_apps_channel.dart';
@@ -33,6 +35,14 @@ abstract class GetAppsPlatform extends PlatformInterface {
 
   Future<List<AppInfo>> getApps({AppType appType = AppType.all, LaunchType launchType = LaunchType.all}) {
     throw UnimplementedError('getApps() has not been implemented.');
+  }
+
+  Future<List<AppMetaInfo>> getAppsWithoutIcon({AppType appType = AppType.all, LaunchType launchType = LaunchType.all}) {
+    throw UnimplementedError('getAppsWithoutIcon() has not been implemented.');
+  }
+
+  Future<Uint8List> getAppIcon(String packageName, {int size = 96}) {
+    throw UnimplementedError('getAppIcon() has not been implemented.');
   }
 
   Future<void> openApp(String packageName) {
