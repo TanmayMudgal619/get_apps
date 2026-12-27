@@ -48,6 +48,7 @@ class GetAppsPlugin: FlutterPlugin, ActivityAware {
     eventChannelHandler.onCancel(null)
     methodChannel.setMethodCallHandler(null)
     eventChannel.setStreamHandler(null)
+    getApps.clearCache()
   }
 
   override fun onAttachedToActivity(binding: ActivityPluginBinding){

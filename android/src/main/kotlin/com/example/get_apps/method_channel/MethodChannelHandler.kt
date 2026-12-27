@@ -31,6 +31,8 @@ class MethodChannelHandler: MethodCallHandler {
       when(call.method){
         "getAppInfo"-> getAppInfoHandler(call, result)
         "getApps"-> getAppsHandler(call, result)
+        "getAppsWithoutIcon"-> getAppsWithoutIconHandler(call, result)
+        "getAppIcon" -> getAppIconHandler(call, result)
         "openApp" -> openAppHandler(call, result)
         "deleteApp" -> deleteAppHandler(call, result)
         else -> result.notImplemented()
@@ -69,6 +71,42 @@ class MethodChannelHandler: MethodCallHandler {
     catch (err: Exception){
       Handler(Looper.getMainLooper()).post {
         result.error("GetApps Error", err.toString(), null)
+      }
+    }
+  }
+
+  fun getAppsWithoutIconHandler(call: MethodCall, result: MethodChannel.Result){
+    try{
+      val apps = getApps.getAppsWithoutIconList(
+        AppType.fromValue(call.argument<Int?>("appType") ?: 0),
+        LaunchType.fromValue(call.argument<Int?>("launchType") ?: 0)
+      )
+      Handler(Looper.getMainLooper()).post {
+        result.success(apps)
+      }
+    }
+    catch (err: Exception){
+      Handler(Looper.getMainLooper()).post {
+        result.error("GetAppsWithoutIcon Error", err.toString(), null)
+      }
+    }
+  }
+
+  fun getAppIconHandler(call: MethodCall, result: MethodChannel.Result){
+    try{
+      val packageName = call.argument<String?>("packageName")
+      if (packageName == null || packageName.isEmpty()){
+        throw Exception("Package name can't be null or empty!")
+      }
+      val size = call.argument<Int?>("size") ?: GetApps.DEFAULT_ICON_SIZE
+      val icon = getApps.getAppIcon(packageName, size)
+      Handler(Looper.getMainLooper()).post {
+        result.success(icon)
+      }
+    }
+    catch (err: Exception){
+      Handler(Looper.getMainLooper()).post {
+        result.error("GetAppIcon Error", err.toString(), null)
       }
     }
   }

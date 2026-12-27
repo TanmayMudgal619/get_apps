@@ -42,6 +42,38 @@ class GetAppsChannel extends GetAppsPlatform {
   }
 
   @override
+  Future<List<AppMetaInfo>> getAppsWithoutIcon({AppType appType = AppType.all, LaunchType launchType = LaunchType.all}) async {
+    try {
+      final List<dynamic> result = await methodChannel.invokeMethod('getAppsWithoutIcon', {
+        "appType": appType.index,
+        "launchType": launchType.index
+      });
+      return result.map((e) => AppMetaInfo.fromAndroidData(e)).toList();
+    } catch (err) {
+      throw Exception("Can't get the applications: $err");
+    }
+  }
+
+  @override
+  Future<Uint8List> getAppIcon(String packageName, {int size = 96}) async {
+    try {
+      final dynamic result = await methodChannel.invokeMethod('getAppIcon', {
+        "packageName": packageName,
+        "size": size,
+      });
+      if (result is Uint8List) {
+        return result;
+      }
+      if (result is List) {
+        return Uint8List.fromList(result.cast<int>());
+      }
+      return Uint8List(0);
+    } catch (err) {
+      throw Exception("Can't get the app icon: $err");
+    }
+  }
+
+  @override
   Future<void> openApp(String packageName) async {
     try {
       await methodChannel.invokeMethod('openApp', {"packageName": packageName});
